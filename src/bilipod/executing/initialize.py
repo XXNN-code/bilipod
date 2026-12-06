@@ -74,6 +74,10 @@ def _episode_needs_download(episode: Episode, episode_tbl: table.Table) -> bool:
         return True
 
     stored_episode = Episode.from_dict(matches[0])
+    if stored_episode.status == "expired":
+        # Already removed by the retention policy. Do not download it again
+        # while it is still listed in the upstream feed.
+        return False
     return stored_episode.status != "downloaded" or not stored_episode.exists()
 
 
@@ -111,8 +115,17 @@ async def initialize_or_update_feed(
         logger.info(
             f"Downloading {len(episode_to_update)} episodes for feed {feed_id}."
         )
+
+        def on_single_downloaded(ep: Episode):
+            episode_tbl.upsert(ep.to_dict(), query_episode(ep))
+            generate_feed_xml(pod=pod, episode_tbl=episode_tbl)
+            logger.info(f"Episode '{ep.title}' ({ep.bvid}) published immediately to {feed_id}.xml!")
+
         await download_episodes(
-            episode_to_update, credential=credential, max_attempts=10
+            episode_to_update,
+            credential=credential,
+            max_attempts=10,
+            on_episode_downloaded=on_single_downloaded,
         )
         _upsert_episodes(episode_to_update, episode_tbl)
 
@@ -146,12 +159,22 @@ async def data_initialize(
 
     logger.info(f"Initializing download, {len(episode_list)} episodes found.")
     if episode_list:
-        await download_episodes(episode_list, credential=credential, max_attempts=10)
+        def on_init_downloaded(ep: Episode):
+            episode_tbl.upsert(ep.to_dict(), query_episode(ep))
+            for pod_info in pod_tbl.all():
+                pod_obj = Pod.from_dict(pod_info)
+                generate_feed_xml(pod=pod_obj, episode_tbl=episode_tbl)
+            generate_opml(pod_tbl=pod_tbl, filename=f"{config.storage.data_dir}/podcast.opml")
+
+        await download_episodes(
+            episode_list,
+            credential=credential,
+            max_attempts=10,
+            on_episode_downloaded=on_init_downloaded,
+        )
 
     if episode_list:
-        episode_tbl.insert_multiple(
-            [episode.to_dict() for episode in set(episode_list)]
-        )
+        _upsert_episodes(episode_list, episode_tbl)
 
     # init feed xml
     for pod_info in pod_tbl.all():

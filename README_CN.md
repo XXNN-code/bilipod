@@ -161,6 +161,20 @@ Bilipod 主页面也会轮询 `/auth/status`，并在认证等待操作时显示
 
 Nginx 示例见 `docs/nginx_bilipod_example.conf`。
 
+## 数据保留
+
+默认情况下，下载的音频/视频文件只保留 3 天，服务每小时检查一次，超过保留期的文件会被删除，RSS 订阅源也会同步刷新。数据库中的记录会标记为 `expired`，避免重启后被重复下载。
+
+在 `config.yaml` 中调整保留天数，设置为 `0` 或留空表示永久保留：
+
+```yaml
+storage:
+  type: local
+  retention_days: 3
+  storage.local:
+    data_dir: /app/data
+```
+
 ## 文档
 
 - **配置：** 在 `config_example.yaml` 中有详细说明

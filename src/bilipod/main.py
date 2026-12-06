@@ -11,6 +11,7 @@ from tinydb import TinyDB
 
 from .bp_class import Pod
 from .executing import (
+    clean_expired_episodes,
     data_initialize,
     run_web_server,
     schedule_job,
@@ -76,12 +77,7 @@ async def run_service(config: BiliPodConfig, db_path: str, config_path: str):
 
     # init db
     db_path = Path(db_path)
-    if db_path.exists():
-        # backup old db
-        shutil.copyfile(db_path, db_path.with_suffix(".bak"))
-        db_path.unlink()
-    else:
-        db_path.parent.mkdir(parents=True, exist_ok=True)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
 
     db = TinyDB(db_path)
     pod_tbl = db.table("pod")
@@ -93,17 +89,44 @@ async def run_service(config: BiliPodConfig, db_path: str, config_path: str):
         media_dir.mkdir(parents=True, exist_ok=True)
 
     # initialize pod and episodes
-    await data_initialize(
-        config=config,
-        pod_tbl=pod_tbl,
-        episode_tbl=episode_tbl,
-        credential=credential,
-    )
-
-    logger.info("Finished initializing...")
+    try:
+        await data_initialize(
+            config=config,
+            pod_tbl=pod_tbl,
+            episode_tbl=episode_tbl,
+            credential=credential,
+        )
+        logger.info("Finished initializing...")
+    except Exception as e:
+        # Keep serving the already downloaded media/RSS when the upstream API
+        # is unreachable (e.g. DNS not ready yet in the container). The
+        # scheduler retries the update later.
+        logger.error(
+            f"Initialization failed ({type(e).__name__}: {e}). "
+            "Starting with cached data; scheduled updates will retry."
+        )
 
     # create task to update episodes when pod is updated
     asyncio.create_task(update_episodes(pod_tbl, episode_tbl, credential))
+
+    # delete downloaded media once it is older than the retention window
+    retention_days = config.storage.retention_days
+    if retention_days and retention_days > 0:
+
+        async def clean_expired_job():
+            clean_expired_episodes(
+                episode_tbl=episode_tbl,
+                pod_tbl=pod_tbl,
+                data_dir=data_dir,
+                retention_days=retention_days,
+            )
+
+        schedule_job(update_interval="1h", job=clean_expired_job, tags="retention")
+        await clean_expired_job()
+        logger.info(
+            f"Media retention enabled: episodes are deleted after "
+            f"{retention_days:g} day(s)."
+        )
 
     # update pod by scheduler
     logger.info("Starting scheduler...")

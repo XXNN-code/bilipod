@@ -30,7 +30,8 @@ class Episode:
         data_dir: Root data directory where the episode is stored.
         location: Full file path to the episode. Automatically generated.
         size: Size of the episode in bytes.
-        status: Download status of the episode ('downloaded', 'deleted', or None).
+        status: Download status of the episode ('downloaded', 'deleted', 'expired', or None).
+        downloaded_at: Unix timestamp of the download, used for retention cleanup.
         tracking: Flag to indicate if the episode is being tracked for download/management.
     """
 
@@ -54,7 +55,8 @@ class Episode:
     data_dir: Union[Path, str, None] = None
     location: Union[Path, str, None] = field(default=None, repr=False, init=False)
     size: Optional[int] = field(default=None, repr=False, init=False)
-    status: Optional[Literal["downloaded", "deleted"]] = None
+    status: Optional[Literal["downloaded", "deleted", "expired"]] = None
+    downloaded_at: Optional[float] = None
     tracking: bool = True
 
     @classmethod

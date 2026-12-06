@@ -413,7 +413,6 @@ async def qrcode_login(login_config: Optional[LoginConfig] = None) -> Credential
     # fork's QrCodeLogin cookie-name normalization.
     qr_login = login_v2.QrCodeLogin(platform=login_v2.QrCodeLoginChannel.TV)
     await qr_login.generate_qrcode()
-
     status = {"message": "Scan this QR code with the Bilibili app."}
     qr_server = QRCodeLoginServer(
         image_bytes=qr_login.get_qrcode_picture().content,
@@ -477,7 +476,17 @@ async def get_credential(config: BiliPodConfig) -> Credential:
             sessdata=config.token.sessdata,
             ac_time_value=config.token.ac_time_value,
         )
-        validation = await credential.check_valid()
+        try:
+            validation = await credential.check_valid()
+        except Exception as e:
+            # A transient network problem (DNS failure, timeout, ...) must not
+            # take the whole service down: keep the configured token and let
+            # the scheduled refreshes retry later.
+            logger.warning(
+                f"Could not validate credential ({type(e).__name__}: {e}). "
+                "Continuing with the configured token."
+            )
+            validation = True
         if not validation:
             logger.error(
                 "Login failed. Credential is not valid. Please check your token."
@@ -520,20 +529,40 @@ async def get_credential(config: BiliPodConfig) -> Credential:
             """
         )
 
-    user_info = await user.get_self_info(credential)
-    logger.info(f"Welcome, {user_info['name']}!")
+    try:
+        user_info = await user.get_self_info(credential)
+        logger.info(f"Welcome, {user_info['name']}!")
+    except Exception as e:
+        # Same reasoning as above: the Bilibili API being unreachable (DNS not
+        # ready, timeout, ...) must not abort the startup.
+        logger.warning(
+            f"Could not fetch account info ({type(e).__name__}: {e}). "
+            "Continuing with the configured token."
+        )
     set_auth_status("complete", "Login complete.")
 
     return credential
 
 
 async def update_credential(credential: Credential):
-    validation = await credential.check_valid()
-    if not validation:
-        logger.error("Credential is outdated. Please check your token.")
-        sys.exit()
+    try:
+        validation = await credential.check_valid()
+        if not validation:
+            logger.error("Credential is outdated. Please check your token.")
+            sys.exit()
 
-    update_status = await credential.check_refresh()
+        update_status = await credential.check_refresh()
+    except (SystemExit, KeyboardInterrupt):
+        raise
+    except Exception as e:
+        # Network hiccup while refreshing in the background: keep the current
+        # credential and try again on the next scheduled run.
+        logger.warning(
+            f"Skipping credential refresh ({type(e).__name__}: {e}). "
+            "The current token is kept."
+        )
+        return
+
     if update_status:
         logger.debug("Updating token...")
         try:

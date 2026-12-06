@@ -20,6 +20,17 @@ def _optional_str(value) -> Optional[str]:
     return str(value)
 
 
+def _optional_days(value) -> Optional[float]:
+    """Parse a retention period in days. Empty, zero or negative disables it."""
+    if not _has_config_value(value):
+        return None
+    try:
+        days = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"retention_days must be a number of days, got: {value!r}")
+    return days if days > 0 else None
+
+
 def _expand_env_values(value: Any) -> Any:
     if isinstance(value, str):
         return ENV_VAR_PATTERN.sub(
@@ -47,6 +58,8 @@ class ServerConfig:
 class StorageConfig:
     type: str
     data_dir: str
+    # Days to keep downloaded media files. None/0 disables automatic cleanup.
+    retention_days: Optional[float] = 3
 
 
 @dataclass
@@ -147,6 +160,11 @@ class BiliPodConfig:
         storage_config = StorageConfig(
             type=storage_data.get("type", "local"),
             data_dir=storage_data.get("storage.local", {}).get("data_dir", "/app/data"),
+            retention_days=(
+                _optional_days(storage_data.get("retention_days"))
+                if "retention_days" in storage_data
+                else 3
+            ),
         )
 
         # Parse and create TokenConfig

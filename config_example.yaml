@@ -23,6 +23,9 @@ server:
 storage:
   # Could be "local" (default) for the local file system
   type: local
+  # Days to keep downloaded media files. Older files are deleted automatically.
+  # Set to 0 or leave empty to keep every episode forever.
+  retention_days: 3
   storage.local:
     data_dir: /app/data # Don't change if you run podsync via docker
 

@@ -1,4 +1,5 @@
 import asyncio
+import time
 from typing import List, Optional, Sequence
 
 from bilibili_api import Credential, ResponseCodeException, video
@@ -61,13 +62,17 @@ async def download_episode(
 
     if download_status:
         episode.status = "downloaded"  # Update status on successful download
+        episode.downloaded_at = time.time()
         episode.set_size()
         logger.debug(f"Downloaded {episode.bvid} with size {episode.size}")
     episode.expand_description(v_info["dynamic"])
 
 
 async def process_chunks(
-    episodes: List[Episode], chunk_size, credential: Optional[Credential]
+    episodes: List[Episode],
+    chunk_size,
+    credential: Optional[Credential],
+    on_episode_downloaded=None,
 ) -> List[Episode]:
     failed_downloads = []
     chunks = [
@@ -78,8 +83,14 @@ async def process_chunks(
         results = await asyncio.gather(
             *[download_episode(episode, credential) for episode in chunk]
         )
+        for episode in chunk:
+            if episode.status == "downloaded" and on_episode_downloaded:
+                try:
+                    on_episode_downloaded(episode)
+                except Exception as e:
+                    logger.warning(f"Error in on_episode_downloaded: {e}")
         failed_downloads.extend([episode for episode in results if episode is not None])
-        await asyncio.sleep(5)  # Sleep between batches
+        await asyncio.sleep(2)  # Sleep between batches
     return failed_downloads
 
 
@@ -87,7 +98,8 @@ async def download_episodes(
     episode_list: Sequence[Episode],
     credential: Optional[Credential] = None,
     max_attempts: int = 3,
-    chunk_size: int = 20,
+    chunk_size: int = 2,
+    on_episode_downloaded=None,
 ):
     attempts = 0
 
@@ -99,7 +111,10 @@ async def download_episodes(
         attempts += 1
         logger.debug(f"Attempt {attempts}/{max_attempts}")
         current_to_download = await process_chunks(
-            current_to_download, chunk_size=chunk_size, credential=credential
+            current_to_download,
+            chunk_size=chunk_size,
+            credential=credential,
+            on_episode_downloaded=on_episode_downloaded,
         )
 
     # Optionally handle the failed downloads after all retries

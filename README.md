@@ -155,6 +155,19 @@ If the hosted page is public, protect `/auth/status`, `/login/`, `/verify/`, and
 
 An Nginx example is available at `docs/nginx_bilipod_example.conf`.
 
+## Media Retention
+
+Downloaded audio/video files are kept for 3 days by default. The service checks once per hour and deletes expired files, then regenerates the RSS feeds. Database rows are marked `expired` so episodes are not downloaded again after a restart.
+
+Change the retention window in `config.yaml`; set it to `0` or leave it empty to keep files forever:
+
+```yaml
+storage:
+  type: local
+  retention_days: 3
+  storage.local:
+    data_dir: /app/data
+```
 
 ## Documentation
 
